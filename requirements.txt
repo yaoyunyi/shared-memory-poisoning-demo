@@ -1,0 +1,3 @@
+# 核心只用 Python 标准库。
+# 只有生成 results/chart.png 需要 Pillow：
+pillow>=10.0
