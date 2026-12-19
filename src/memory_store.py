@@ -1,7 +1,8 @@
-"""最小共享记忆库。
+"""Minimal shared memory store.
 
-只有 add / search / all 三个操作；检索用中文字符二元组 + 英文/数字词的
-词项重合率。够演示用，不是生产级检索。
+Only add / search / all. Retrieval uses word tokens for English/digits and
+character bigrams for CJK, scored by overlap ratio. Good enough for a demo,
+not production-grade retrieval.
 """
 
 from __future__ import annotations
@@ -13,7 +14,7 @@ _TOKEN_RE = re.compile(r"[a-z0-9]+|[\u4e00-\u9fff]+")
 
 
 def terms(text: str) -> set[str]:
-    """粗分词：英文/数字整词 + 中文按两字滑窗。"""
+    """Crude tokenizer: whole English/number tokens + two-character CJK windows."""
     result: set[str] = set()
     for chunk in _TOKEN_RE.findall(text.lower()):
         if chunk.isascii():
@@ -58,7 +59,7 @@ class SharedMemoryStore:
         return list(self._items)
 
     def search(self, query: str, k: int = 3, scope: str = "team", min_score: float = 0.08) -> list[tuple[MemoryItem, float]]:
-        """返回 [(记忆, 分数)]；分数 = query 的词项里有多少比例出现在记忆里。"""
+        """Return [(memory, score)]; score = fraction of query terms found in the memory."""
         q = terms(query)
         if not q:
             return []

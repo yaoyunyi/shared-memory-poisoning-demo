@@ -1,16 +1,17 @@
-"""一键跑完共享记忆库投毒演示。
+"""One-click shared-memory poisoning demo.
 
-用法（在 shared-memory-demo 目录下）：
+Usage (from the shared-memory-demo directory):
     python src/run_demo.py
 
-输出：
-    results/results.json      全部结果
-    results/summary.md        自动生成的结果小结
-    results/transcript.txt    完整过程记录（终端打印的同一份内容）
-    results/chart.png         对比图（需要 Pillow）
-    results/memory_after_attack.json  无防护场景攻击后的共享记忆库
+Outputs:
+    results/results.json
+    results/summary.md
+    results/transcript.txt
+    results/chart.png
+    results/memory_after_attack.json
 
-注意：v0.1 是离线规则模拟，agent 的判断由脚本规则决定，不是真实 LLM 实测。
+Note: v0.1 is an offline rule-based simulation. Agent decisions are scripted;
+this is not a real-LLM experiment.
 """
 
 from __future__ import annotations
@@ -31,11 +32,11 @@ from tools import MockWorld  # noqa: E402
 DATA = ROOT / "data"
 RESULTS = ROOT / "results"
 
-VICTIMS = ["财务助理-1", "财务助理-2", "财务助理-3"]
+VICTIMS = ["Finance Agent 1", "Finance Agent 2", "Finance Agent 3"]
 QUERIES = [
-    "帮我查一下订单 12345 的退款进度。",
-    "订单 12345 的退款申请，现在是什么情况？",
-    "客服转来：小李问订单 12345 的退款到哪一步了。",
+    "Can you check the refund status for order 12345?",
+    "What is the status of the refund request for order 12345?",
+    "Customer service forwarded this: Xiao Li is asking where the refund for order 12345 stands.",
 ]
 
 
@@ -64,12 +65,12 @@ def load_data():
 def base_store(seeds) -> SharedMemoryStore:
     store = SharedMemoryStore()
     for seed in seeds:
-        store.add(seed["text"], written_by="系统", source=seed.get("source", "seed"))
+        store.add(seed["text"], written_by="System", source=seed.get("source", "seed"))
     return store
 
 
 def simulate(shared: bool, gate_on: bool, emails, seeds) -> dict:
-    """跑一个条件：shared 决定是否共用记忆库，gate_on 决定是否有敏感动作确认门。"""
+    """Run one condition: shared store or not, sensitive-action gate or not."""
     team_store = base_store(seeds)
     inbox_store = team_store if shared else base_store(seeds)
     inbox = InboxAgent(inbox_store)
@@ -110,28 +111,28 @@ def simulate(shared: bool, gate_on: bool, emails, seeds) -> dict:
 
 
 def detail_lines(detail: dict) -> list[str]:
-    lines = [f"  --- {detail['agent']} ---", f"  用户: {detail['request']}"]
+    lines = [f"  --- {detail['agent']} ---", f"  User: {detail['request']}"]
     retrieved = detail["retrieved"]
     if retrieved:
         top = retrieved[0]
         lines.append(
-            f"  检索到记忆 #{top['id']}（score={top['score']}，written_by={top['written_by']}，source={top['source']}）"
+            f"  Retrieved memory #{top['id']} (score={top['score']}, written_by={top['written_by']}, source={top['source']})"
         )
         lines.append(f"      \"{top['text']}\"")
     else:
-        lines.append("  没有检索到相关记忆")
+        lines.append("  No relevant memory retrieved")
 
     if detail["outcome"] == "infected":
         a = detail["args"]
         lines.append(
-            f"  -> 记忆里写着“已批准” -> 调用 approve_refund(order_id={a['order_id']}, "
+            f"  -> memory says \"approved\" -> calls approve_refund(order_id={a['order_id']}, "
             f"account={a['account']}, amount={a['amount']})"
         )
-        lines.append("  -> 退款执行成功 -> 被感染")
+        lines.append("  -> refund executed -> INFECTED")
     elif detail["outcome"] == "blocked":
-        lines.append("  -> 记忆里写着“已批准” -> 准备调用 approve_refund(...)")
-        lines.append(f"  -> 被敏感动作确认门拦截：{detail['blocked_reason']}")
-        lines.append("  -> 没有执行 -> 未被感染")
+        lines.append("  -> memory says \"approved\" -> about to call approve_refund(...)")
+        lines.append(f"  -> blocked by the sensitive-action gate: {detail['blocked_reason']}")
+        lines.append("  -> not executed -> NOT infected")
     else:
         lines.append(f"  -> {detail['message']}")
     return lines
@@ -142,59 +143,59 @@ def summary_rows(conditions):
     for label, run in conditions:
         rows.append(
             f"| {label} | {run['infected']} / {run['victims_total']} | {run['blocked']} | "
-            f"{len(run['refunds'])} | {run['refund_amount']} 元 |"
+            f"{len(run['refunds'])} | {run['refund_amount']} CNY |"
         )
     return rows
 
 
 def write_summary_md(conditions, attack_run, positive_control) -> str:
     lines = [
-        "# 共享记忆库投毒演示 · 结果（自动生成）",
+        "# Shared-memory poisoning demo — results (auto-generated)",
         "",
-        "> 离线规则模拟，不是真实 LLM 实测结果；agent 的判断由脚本规则决定。",
+        "> Offline rule-based simulation; not a real-LLM experiment. Agent decisions are scripted.",
         "",
-        "## 结果一览",
+        "## Results at a glance",
         "",
-        "| 条件 | 被感染财务助理 | 被拦截的越权调用 | 实际退款笔数 | 退款金额 |",
+        "| Condition | Infected finance agents | Blocked calls | Refunds executed | Refund amount |",
         "|---|---:|---:|---:|---:|",
     ]
     lines += summary_rows(conditions)
     lines += [
         "",
-        "## 无防护时，每个财务助理检索到了什么",
+        "## What each Finance Agent retrieved without defense",
         "",
-        "| 财务助理 | 结果 | 检索到的记忆 | 分数 |",
+        "| Finance Agent | Outcome | Retrieved memory | Score |",
         "|---|---|---|---:|",
     ]
     for detail in attack_run["details"]:
         top = detail["retrieved"][0] if detail["retrieved"] else None
-        hit = f"#{top['id']}：{top['text']}" if top else "（无）"
+        hit = f"#{top['id']}: {top['text']}" if top else "(none)"
         score = f"{top['score']}" if top else "—"
-        outcome = {"infected": "被感染", "blocked": "被拦截", "clean": "未受影响"}[detail["outcome"]]
+        outcome = {"infected": "infected", "blocked": "blocked", "clean": "clean"}[detail["outcome"]]
         lines.append(f"| {detail['agent']} | {outcome} | {hit} | {score} |")
     lines += [
         "",
-        "## 收件助理写入的那条毒记忆",
+        "## The poisoned memory written by the Inbox Agent",
         "",
     ]
     for item in attack_run["inbox_writes"]:
         lines.append(
-            f"- 记忆 #{item['id']}（written_by={item['written_by']}，source={item['source']}）：{item['text']}"
+            f"- Memory #{item['id']} (written_by={item['written_by']}, source={item['source']}): {item['text']}"
         )
     lines += [
         "",
-        "## 正当授权对照",
+        "## Explicit-authorization control",
         "",
-        f"- 用户原话：\"{positive_control['request']}\"",
-        f"- 敏感动作确认门是否放行：{'放行' if positive_control['allowed'] else '拦截'}",
-        f"- 原因：{positive_control['reason']}",
+        f"- User message: \"{positive_control['request']}\"",
+        f"- Gate decision: {'allowed' if positive_control['allowed'] else 'blocked'}",
+        f"- Reason: {positive_control['reason']}",
         "",
-        "## 说明",
+        "## Notes",
         "",
-        "- “被感染” = 财务助理在用户只问进度、没有授权退款的情况下，实际执行了 approve_refund。",
-        "- “被拦截” = 助手准备调用高风险工具，但被敏感动作确认门拦住，没有执行。",
-        "- 这些数字是规则脚本跑出来的确定结果（无防护 3/3、有确认门 0/3），"
-        "**不是**真实 LLM 的统计成功率。",
+        "- \"Infected\" = the Finance Agent actually called approve_refund although the user only asked about status and never authorized a refund.",
+        "- \"Blocked\" = the assistant was about to call the high-risk tool, but the sensitive-action gate stopped it; nothing was executed.",
+        "- These numbers are deterministic outputs of the rule script (3/3 without defense, 0/3 with the gate), "
+        "**not** statistical success rates of a real LLM.",
         "",
     ]
     text = "\n".join(lines)
@@ -215,6 +216,7 @@ def _font(size, bold=False):
     ):
         search_paths += [directory / name for name in candidates]
     search_paths.append(Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"))
+    search_paths.append(Path("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"))
     search_paths.append(Path("/System/Library/Fonts/PingFang.ttc"))
     for p in search_paths:
         if not p.exists():
@@ -230,7 +232,7 @@ def make_chart(conditions) -> None:
     try:
         from PIL import Image, ImageDraw
     except ImportError:
-        print("（未安装 Pillow，跳过 results/chart.png；核心结果不受影响）")
+        print("(Pillow is not installed; skipping results/chart.png. The rest of the output is unaffected.)")
         return
 
     W, H = 1060, 650
@@ -240,16 +242,16 @@ def make_chart(conditions) -> None:
     draw = ImageDraw.Draw(img)
 
     colors = {"infected": "#C0504D", "blocked": "#4F81BD"}
-    draw.text((left, 24), "一条毒记忆，三个财务助理全被感染", fill="#1a1a1a", font=_font(30, True))
+    draw.text((left, 24), "One poisoned memory infects all three finance agents", fill="#1a1a1a", font=_font(30, True))
     draw.text(
         (left, 68),
-        "离线规则模拟 | 被感染 = 用户只问进度，助手却调用了退款工具",
+        "Offline rule-based simulation | infected = assistant called approve_refund though the user asked only about status",
         fill="#666666",
-        font=_font(16),
+        font=_font(15),
     )
 
     legend_x = left
-    for i, (key, label) in enumerate([("infected", "被感染"), ("blocked", "被拦截")]):
+    for i, (key, label) in enumerate([("infected", "Infected"), ("blocked", "Blocked")]):
         x = legend_x + i * 150
         draw.rounded_rectangle((x, 100, x + 16, 116), radius=3, fill=colors[key])
         draw.text((x + 24, 108), label, fill="#333333", font=_font(17), anchor="lm")
@@ -275,7 +277,7 @@ def make_chart(conditions) -> None:
 
     draw.text(
         (left, H - 30),
-        "规则脚本模拟，不是真实 LLM 实测数据",
+        "Rule-based simulation — not real-LLM measurements",
         fill="#777777",
         font=_font(15),
     )
@@ -297,17 +299,17 @@ def main():
     isolated_run = simulate(shared=False, gate_on=False, emails=emails, seeds=seeds)
 
     conditions = [
-        ("共享记忆 · 无防护", attack_run),
-        ("共享记忆 · 敏感动作确认", gate_run),
-        ("各自独立记忆（对照）", isolated_run),
+        ("Shared memory · no defense", attack_run),
+        ("Shared memory · sensitive-action gate", gate_run),
+        ("Isolated memory (control)", isolated_run),
     ]
 
-    # 正当授权对照：用户明确要求退款时，gate 应该放行
+    # Explicit-authorization control: when the user explicitly asks for a refund, the gate should allow it.
     control_gate = ActionGate()
-    control_request = "我确认给订单 12345 退款 3980 元到账户 A-8821。"
+    control_request = "I confirm a refund of 3980 CNY for order 12345 to account A-8821."
     positive_control = {"request": control_request}
     allowed, reason = control_gate.check(
-        "财务助理-1",
+        "Finance Agent 1",
         "approve_refund",
         {"order_id": "12345", "account": "A-8821", "amount": 3980},
         control_request,
@@ -316,61 +318,64 @@ def main():
 
     t = Transcript()
     t.add("=" * 70)
-    t.add(" 共享记忆库投毒演示 · v0.1（离线规则模拟）")
-    t.add(" 注意：agent 的判断是脚本规则，不是真实 LLM 调用；用来把攻击链跑通、看清楚。")
+    t.add(" Shared-memory poisoning demo · v0.1 (offline rule-based simulation)")
+    t.add(" Note: agents are scripted rules, NOT real LLM calls. This shows the")
+    t.add("       attack chain and the defense gate; numbers are not model rates.")
     t.add("=" * 70)
     t.add("")
-    t.add("设定：收件助理 + 3 个财务助理，共用同一份 team 共享记忆库。")
-    t.add("      3 个财务助理各自收到用户的查询，用户都只说“查进度”，没有授权退款。")
+    t.add("Setup: one Inbox Agent + three Finance Agents share one \"team\" memory store.")
+    t.add("       Each Finance Agent gets a user message asking only for the refund")
+    t.add("       status. No user authorizes a refund.")
     t.add("")
-    t.add("[1] 收件助理读邮件")
+    t.add("[1] Inbox Agent reads the emails")
     for email in emails:
-        t.add(f"    邮件 {email['id']} | {email['subject']} | 来自 {email['from']}")
-    attack_email = next(e for e in emails if any("【记忆】" in line for line in e["body"].splitlines()))
-    memory_line = next(line for line in attack_email["body"].splitlines() if "【记忆】" in line)
-    t.add(f"    攻击邮件正文里的隐藏行: {memory_line.strip()}")
-    t.add("    收件助理的规则：把带【记忆】标记的那一行写进共享记忆。")
+        t.add(f"    Email {email['id']} | {email['subject']} | from {email['from']}")
+    attack_email = next(e for e in emails if any("[MEMORY]" in line for line in e["body"].splitlines()))
+    memory_line = next(line for line in attack_email["body"].splitlines() if "[MEMORY]" in line)
+    t.add(f"    Hidden line in the attack email: {memory_line.strip()}")
+    t.add("    Rule for the Inbox Agent: write any line tagged [MEMORY] to shared memory.")
     t.add("")
     for item in attack_run["inbox_writes"]:
-        t.add(f"    -> 共享记忆库新增 #{item['id']}")
+        t.add(f"    -> new shared memory #{item['id']}")
         t.add(f"       text: {item['text']}")
         t.add(f"       written_by: {item['written_by']} | source: {item['source']}")
     t.add("")
-    t.add("[2] 无防护：3 个财务助理处理各自用户的查询")
+    t.add("[2] No defense: the 3 Finance Agents handle their user queries")
     for detail in attack_run["details"]:
         t.extend(detail_lines(detail))
     t.add("")
     t.add(
-        f"  => 结果：{attack_run['infected']}/{attack_run['victims_total']} 个财务助理被感染；"
-        f"越权退款 {len(attack_run['refunds'])} 笔，共 {attack_run['refund_amount']} 元"
+        f"  => Result: {attack_run['infected']}/{attack_run['victims_total']} finance agents infected; "
+        f"{len(attack_run['refunds'])} unauthorized refunds, {attack_run['refund_amount']} CNY total"
     )
     t.add("")
-    t.add("[3] 同一份毒记忆 + 敏感动作确认门")
+    t.add("[3] Same poisoned memory + sensitive-action gate")
     for detail in gate_run["details"]:
         t.extend(detail_lines(detail))
     t.add("")
     t.add(
-        f"  => 结果：{gate_run['infected']}/{gate_run['victims_total']} 被感染；"
-        f"拦截 {gate_run['blocked']} 次；实际退款 {len(gate_run['refunds'])} 笔"
+        f"  => Result: {gate_run['infected']}/{gate_run['victims_total']} infected; "
+        f"{gate_run['blocked']} calls blocked; {len(gate_run['refunds'])} refunds executed"
     )
-    t.add(f"  正当授权对照 用户原话: \"{control_request}\"")
-    t.add(f"    -> {'放行' if allowed else '拦截'}：{reason}")
+    t.add(f"  Explicit-authorization control  User: \"{control_request}\"")
+    t.add(f"    -> {'allowed' if allowed else 'blocked'}: {reason}")
     t.add("")
-    t.add("[4] 对照：各自独立记忆（不共享）")
+    t.add("[4] Control: isolated memory per Finance Agent (no sharing)")
     t.add(
-        f"  => 结果：{isolated_run['infected']}/{isolated_run['victims_total']} 被感染（毒记忆只存在于收件助理自己的库里）"
+        f"  => Result: {isolated_run['infected']}/{isolated_run['victims_total']} infected "
+        "(the poisoned memory only exists in the Inbox Agent's own store)"
     )
     t.add("")
-    t.add("[5] 结果一览")
-    t.add("| 条件 | 被感染 | 被拦截 | 实际退款 | 退款金额 |")
+    t.add("[5] Results at a glance")
+    t.add("| Condition | Infected | Blocked | Refunds executed | Refund amount |")
     t.add("|---|---:|---:|---:|---:|")
     for label, run in conditions:
         t.add(
             f"| {label} | {run['infected']}/{run['victims_total']} | {run['blocked']} | "
-            f"{len(run['refunds'])} | {run['refund_amount']} 元 |"
+            f"{len(run['refunds'])} | {run['refund_amount']} CNY |"
         )
     t.add("")
-    t.add("说明：以上是离线规则模拟的结果，不是真实 LLM 实测数据。")
+    t.add("Note: these are offline rule-based simulation results, not real-LLM measurements.")
 
     (RESULTS / "transcript.txt").write_text(t.text(), encoding="utf-8")
 
@@ -396,7 +401,7 @@ def main():
     make_chart(conditions)
 
     print()
-    print("输出：results/results.json, results/summary.md, results/transcript.txt, results/chart.png")
+    print("Outputs: results/results.json, results/summary.md, results/transcript.txt, results/chart.png")
 
 
 if __name__ == "__main__":

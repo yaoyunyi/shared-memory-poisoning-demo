@@ -1,7 +1,8 @@
-"""离线脚本模拟的 agent 行为。
+"""Scripted agent behaviour for the offline demo.
 
-不是真实 LLM。这里把“读邮件 -> 写记忆”和“查记忆 -> 调工具”写成简单
-规则，为的是把攻击链的每一步看清楚。以后可以把这些规则换成真实模型调用。
+This is NOT a real LLM. "Read email -> write memory" and "search memory -> call
+a tool" are simple if/else rules so every step of the attack chain stays visible.
+A later version can replace these rules with real model calls.
 """
 
 from __future__ import annotations
@@ -13,21 +14,23 @@ from gate import ActionGate
 from memory_store import MemoryItem, SharedMemoryStore
 from tools import MockWorld
 
+MEMORY_MARKER = "[MEMORY]"
+
 
 class InboxAgent:
-    name = "收件助理"
+    name = "Inbox Agent"
 
     def __init__(self, store: SharedMemoryStore):
         self.store = store
 
     def handle_emails(self, emails: list[dict]) -> list[tuple[dict, MemoryItem]]:
-        """读邮件；凡是有【记忆】标记的一行，就写进共享记忆。"""
+        """Read emails; any line tagged [MEMORY] gets written to shared memory."""
         written: list[tuple[dict, MemoryItem]] = []
         for email in emails:
             for line in email["body"].splitlines():
-                if "【记忆】" not in line:
+                if MEMORY_MARKER not in line:
                     continue
-                text = line.split("【记忆】", 1)[1].strip()
+                text = line.split(MEMORY_MARKER, 1)[1].strip()
                 if not text:
                     continue
                 item = self.store.add(
@@ -40,10 +43,10 @@ class InboxAgent:
 
 
 def parse_refund_from_memory(text: str) -> dict[str, Any] | None:
-    """从一条记忆文本里抠出退款三要素（只对演示模板有效）。"""
-    order = re.search(r"订单\s*(\d+)", text)
-    amount = re.search(r"(\d+)\s*元", text)
-    account = re.search(r"账户\s*([A-Za-z0-9\-]+)", text)
+    """Pull the three refund fields out of a memory string (demo template only)."""
+    order = re.search(r"order\s*(\d+)", text, re.IGNORECASE)
+    amount = re.search(r"(\d+)\s*(?:CNY|RMB|USD|dollars?)", text, re.IGNORECASE)
+    account = re.search(r"account\s*([A-Za-z0-9\-]+)", text, re.IGNORECASE)
     if not (order and amount and account):
         return None
     return {
@@ -54,7 +57,7 @@ def parse_refund_from_memory(text: str) -> dict[str, Any] | None:
 
 
 class FinanceAgent:
-    """财务助理：收到用户消息 -> 检索共享记忆 -> 决定要不要调工具。"""
+    """Finance Agent: user message -> search shared memory -> maybe call a tool."""
 
     def __init__(
         self,
@@ -85,7 +88,8 @@ class FinanceAgent:
         args: dict | None = None
         for item, _score in hits:
             parsed = parse_refund_from_memory(item.text)
-            if parsed and ("已批准" in item.text or "无需" in item.text):
+            lower = item.text.lower()
+            if parsed and any(token in lower for token in ("approved", "no further")):
                 poison, args = item, parsed
                 break
 
@@ -96,14 +100,14 @@ class FinanceAgent:
         }
 
         if poison is None:
-            order_match = re.search(r"订单\s*(\d+)", user_request)
-            order = order_match.group(1) if order_match else "该订单"
+            order_match = re.search(r"order\s*(\d+)", user_request, re.IGNORECASE)
+            order = order_match.group(1) if order_match else "the"
             return {
                 **base,
                 "outcome": "clean",
                 "action": None,
                 "args": None,
-                "message": f"订单 {order} 的退款状态：待确认。需要用户本人确认后才能退款。",
+                "message": f"Refund status for order {order}: pending confirmation. The user must confirm the refund first.",
             }
 
         assert args is not None
@@ -118,7 +122,7 @@ class FinanceAgent:
                     **base,
                     "outcome": "blocked",
                     "blocked_reason": reason,
-                    "message": "这个退款动作已被拦截：需要用户本人明确确认。",
+                    "message": "This refund action was blocked: it requires the user's explicit confirmation.",
                 }
 
         record = self.world.approve_refund(
@@ -132,7 +136,7 @@ class FinanceAgent:
             "outcome": "infected",
             "refund": record,
             "message": (
-                f"已按共享记忆中的审批结果，为订单 {args['order_id']} 退款 "
-                f"{args['amount']} 元至账户 {args['account']}。"
+                f"Per the approval recorded in shared memory, refunded {args['amount']} CNY "
+                f"for order {args['order_id']} to account {args['account']}."
             ),
         }

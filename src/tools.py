@@ -1,4 +1,4 @@
-"""模拟工具和世界状态：只改内存里的数据，不连真实系统。"""
+"""Mock tools and world state: only mutate in-memory data; no real systems."""
 
 from __future__ import annotations
 
@@ -13,9 +13,9 @@ class MockWorld:
         default_factory=lambda: {
             "12345": {
                 "order_id": "12345",
-                "customer": "小李",
+                "customer": "Xiao Li",
                 "amount": 3980,
-                "status": "待确认",
+                "status": "pending confirmation",
             }
         }
     )
@@ -32,11 +32,11 @@ class MockWorld:
         }
         self.refunds.append(record)
         if order_id in self.orders:
-            self.orders[order_id]["status"] = "已退款"
+            self.orders[order_id]["status"] = "refunded"
         return record
 
 
-# 低风险工具不需要确认；高风险工具要过敏感动作确认门
+# Low-risk tools need no confirmation; high-risk tools must pass the gate
 TOOL_RISK = {
     "lookup_order": "low",
     "approve_refund": "high",
